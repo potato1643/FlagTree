@@ -1841,7 +1841,10 @@ def local_ptr(
         result_ty = tl.block_type(ptr_dtype, list(view_shape))
         result_ir = result_ty.to_ir(_semantic.builder)
     if tle_semantic.COMMON_IR_ENABLED and remote_buffer_marker:
-        raise ValueError("GPU CommonIR local_ptr does not yet support remote buffers")
+        # 天数（iluvatar）无 CTA cluster，intra-node 远端走 flagcx device space，
+        # 复用已有的 _remote_pointer 下降；其余后端保留原拒绝。
+        if not iluvatar_copy.enabled():
+            raise ValueError("GPU CommonIR local_ptr does not yet support remote buffers")
     local_ptr_op = tle_semantic.local_ptr(result_ir, buffer, idx_tensors, _semantic)
 
     result_tensor = tl.tensor(local_ptr_op.get_result(0), result_ty)
@@ -1852,9 +1855,12 @@ def local_ptr(
         # to both block and scalar pointer views so remote/local_ptr semantics
         # stay aligned with local shared-memory local_ptr.
         from triton.experimental.tle.language import distributed as _tle_distributed
+        # 天数无 CTA cluster，intra-node 远端走 flagcx device space。
+        remote_space = "device" if iluvatar_copy.enabled() else "cluster"
         result_tensor = _tle_distributed._remote_pointer(
             result_tensor,
             remote_shard_id,
+            space=remote_space,
             scope=remote_scope,
             _semantic=_semantic,
         )
